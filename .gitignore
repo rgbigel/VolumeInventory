@@ -9,11 +9,11 @@ out/
 *.csv
 
 # IDE
-.vscode/
+.vscode
 
 # OS
 Thumbs.db
 Desktop.ini
 
 # LCM Local Governance Link
-.agents/
+.agents

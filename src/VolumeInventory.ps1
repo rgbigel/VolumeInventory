@@ -9,10 +9,10 @@ param(
 )
 
 # File:       VolumeInventory.ps1
-# Version:    10.0.0
+# Version:    10.0.1
 # Author:     Rolf
 # Created:    2026-05-27
-# Updated:    2026-08-13
+# Updated:    2026-12-14
 # Purpose:
 #   Builds a unified volume inventory by combining:
 #   - fltmc volumes (NT device names like \Device\HarddiskVolumeN)
@@ -78,7 +78,7 @@ $ErrorActionPreference = "Stop"
 # --- SHARED MODULES INTEGRATION ----------------------------------------------
 $sharedModulesRoot = Join-Path $PSScriptRoot "..\..\LCM_Shared\Modules"
 if (-not (Test-Path -LiteralPath $sharedModulesRoot)) {
-    $sharedModulesRoot = "D:\Git_Repositories\LCM_Shared\Modules"
+    $sharedModulesRoot = "$($env:Git_Root)\LCM_Shared\Modules"
 }
 
 $volumeMod = Join-Path $sharedModulesRoot "VolumeAtoms.psm1"

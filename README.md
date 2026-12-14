@@ -1,6 +1,6 @@
 # VolumeInventory
 
-Version: 10.0.0
+Version: 10.0.1
 
 Windows volume inventory utility written in PowerShell, with documented commands run through `pwsh`, by combining:
 
@@ -23,7 +23,7 @@ It resolves partition metadata for lettered and unlettered volumes (including re
 - **Operating System**: Windows 10/11 x64
 - **PowerShell**: PowerShell 7 (`pwsh.exe` 7.0+)
 - **Git**: Git for Windows
-- **Filesystem**: NTFS filesystem (directory junctions & hardlinks)
+- **Filesystem**: NTFS filesystem (directory links & hardlinks)
 - **Privileges**: Administrator privileges required for low-level storage query APIs (`bcdedit`, `fltmc`, `Get-Partition`)
 
 ## Usage

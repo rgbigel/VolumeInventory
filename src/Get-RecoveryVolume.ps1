@@ -3,7 +3,7 @@
     Get-RecoveryVolume.ps1
 
 .VERSION
-    1.0.0
+    1.0.1
 
 .DESCRIPTION
     Extracts WinRE recovery partition information from ReAgent.xml on a mounted volume.
@@ -13,7 +13,7 @@
     System Tools
 
 .REPOSITORY
-    d:\Git_Repositories\GetRecoveryVolume
+    GetRecoveryVolume
     (Command line deployment: d:\OneDrive\cmd\Get-RecoveryVolume.ps1)
 #>
 
