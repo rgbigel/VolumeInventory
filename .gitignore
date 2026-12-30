@@ -3,6 +3,7 @@
 *.psm1
 !tools/**/*.psm1
 !tools/**/*.psd1
+!src/**/*.psm1
 
 # Output
 out/

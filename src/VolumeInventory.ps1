@@ -13,10 +13,11 @@ param(
 )
 
 # File:       VolumeInventory.ps1
-# Version:    10.0.1
+# Version:    10.0.2
 # Author:     Rolf
 # Created:    2026-05-27 00:00:00
-# Updated:    2026-12-14 00:00:00
+# Updated:    2026-12-30 11:58:29
+# Implementation Choices (CRP-490): Linux partitions are read (superblock only, read access) by LinuxFsAtoms.psm1.
 # Purpose:
 #   Builds a unified volume inventory by combining:
 #   - fltmc volumes (NT device names like \Device\HarddiskVolumeN)
@@ -119,13 +120,14 @@ $bcdMod = Join-Path $sharedModulesRoot "BcdAtoms.psm1"
 
 if (Test-Path -LiteralPath $volumeMod) { Import-Module -Name $volumeMod -Force }
 if (Test-Path -LiteralPath $bcdMod) { Import-Module -Name $bcdMod -Force }
+Import-Module -Name (Join-Path $PSScriptRoot "LinuxFsAtoms.psm1") -Force
 
 # Logging through the shared module, only on request (CRP-485)
 $LogContext = $null
 if ($LogMode -or $TraceMode) {
     Import-Module -Name (Join-Path $sharedModulesRoot "Logging.psm1") -Force
     $logSettings = @{
-        ScriptName = "VolumeInventory.ps1"; ScriptVersion = "10.0.1"; EnableLogging = $true; EnableTrace = $TraceMode.IsPresent
+        ScriptName = "VolumeInventory.ps1"; ScriptVersion = "10.0.2"; EnableLogging = $true; EnableTrace = $TraceMode.IsPresent
         NonInteractive = $true; RepositoryName = "VolumeInventory"; LogFilePrefix = "VolumeInventory"
     }
     $LogContext = Initialize-LogContext @logSettings
@@ -513,14 +515,16 @@ foreach ($row in $result) {
 }
 
 $linuxPartitions = Get-Partition | Where-Object {
-    $_.GptType -and @($linuxFsGptType, $linuxSwapGptType) -contains $_.GptType.ToString().ToLower()
+    ($_.GptType -and @($linuxFsGptType, $linuxSwapGptType) -contains $_.GptType.ToString().ToLower()) -or $_.MbrType -eq 0x83
 }
 
 foreach ($partition in $linuxPartitions) {
     $key = "$($partition.DiskNumber):$($partition.PartitionNumber)"
     if ($existingDiskPartKeys.ContainsKey($key)) { continue }
 
-    $linuxFsHint = if ($partition.GptType.ToString().ToLower() -eq $linuxSwapGptType) { "LinuxSwap" } else { "LinuxFS" }
+    $linuxFsHint = if ("$($partition.GptType)".ToLower() -eq $linuxSwapGptType) { "LinuxSwap" } else { "LinuxFS" }
+    $detected = if ($linuxFsHint -eq "LinuxSwap") { [PSCustomObject]@{ FileSystem = "LinuxSwap"; VolumeLabel = $null } }
+    else { Get-LinuxFileSystem -DiskNumber $partition.DiskNumber -Offset $partition.Offset }
     $sizeBytes = $null
     if ($partition.Size) {
         $sizeBytes = [int64]$partition.Size
@@ -530,8 +534,8 @@ foreach ($partition in $linuxPartitions) {
         InBCD           = ""
         DosName         = $null
         VolumeName      = "Disk$($partition.DiskNumber)-Part$($partition.PartitionNumber)"
-        VolumeLabel     = $null
-        FileSystem      = $linuxFsHint
+        VolumeLabel     = $detected.VolumeLabel
+        FileSystem      = $detected.FileSystem
         StartOffset     = [int64]$partition.Offset
         SizeBytes       = $sizeBytes
         PartitionType   = $partition.Type

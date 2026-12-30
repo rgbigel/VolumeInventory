@@ -92,7 +92,7 @@ pwsh -NoProfile -Command "Invoke-Pester -Path .\\tests"
 - Installer aborts if additional source scripts or module dependency declarations are detected.
 - BCD is displayed as `T` for referenced rows and blank otherwise.
 - Output includes `VolumeLabel` where available.
-- When filesystem cannot be read directly, Linux partition GPT types are shown as `LinuxFS` or `LinuxSwap` where detectable.
+- Linux partitions (GPT Linux data, MBR `0x83`) show `ext2`, `ext3`, `ext4`, `xfs` or `btrfs` and their label, read from the superblock with read access only; otherwise `Unknown`. Swap partitions show `LinuxSwap` (CRP-490).
 - Linux GPT partitions without NT volume objects are included as synthetic rows (`DiskX-PartY`).
 - Default table headings are compact: `Drive`, `Device\`, `Disk #`, `Part.#`.
 - Device values are rendered as `Vol N` for `\Device\HarddiskVolumeN`.
