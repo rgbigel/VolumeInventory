@@ -4,6 +4,10 @@ param(
     [switch]$OnlyBcdReferenced,
     [switch]$PassThru,
     [string]$ExportCsvPath,
+    [Alias("l","log")]
+    [switch]$LogMode,
+    [Alias("t")]
+    [switch]$TraceMode,
     [Alias("h","?")]
     [switch]$HelpMode
 )
@@ -26,6 +30,8 @@ param(
 #   -OnlyBcdReferenced     Optional switch. If set, only rows referenced by BCD are shown.
 #   -PassThru              Optional switch. If set, returns objects instead of table output.
 #   -ExportCsvPath <path>  Optional. If specified, exports the final result to CSV.
+#   -LogMode (-l)          Optional. Writes the run and the table to a log below C:\Temp\VolumeInventory.
+#   -TraceMode (-t)        Optional. As -LogMode, with the steps of the run (CRP-485).
 # Outputs:
 #   Default: formatted table to host.
 #   PassThru: array of PSCustomObject with columns:
@@ -75,6 +81,33 @@ if ($HelpMode) {
 
 $ErrorActionPreference = "Stop"
 
+# --- ELEVATION ---------------------------------------------------------------
+# bcdedit, fltmc and fsutil need administrator rights. Without them the script runs itself again through the LCM daemon,
+# which lists it for elevation; -PassThru keeps the objects of this process and is not redirected (BUG-488).
+$isAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdministrator -and -not $PassThru) {
+    $gitRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    if (-not (Test-Path -LiteralPath (Join-Path $gitRoot "LCM_Inventory\DoT\do.exe"))) { $gitRoot = "$env:Git_Root" }
+    $gateway = Join-Path $gitRoot "LCM_Inventory\DoT\do.exe"
+    if (Test-Path -LiteralPath $gateway) {
+        Import-Module -Name (Join-Path $gitRoot "LCM_Shared\Modules\Elevation.psm1") -Force
+        if ($PSBoundParameters.ContainsKey("ExportCsvPath")) {
+            $PSBoundParameters["ExportCsvPath"] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ExportCsvPath)
+        }
+        $command = 'pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" {1}' -f $PSCommandPath,
+            (ConvertTo-LcmArgumentText -BoundParameters $PSBoundParameters)
+        $output = @(& $gateway $command -elevated -sync -timeout 300 2>&1)
+        $code = $LASTEXITCODE
+        if (-not @($output | Where-Object { "$_" -match '-elevated refused, nothing was run' }).Count) {
+            $output | ForEach-Object { "$_" }
+            exit $code
+        }
+        Write-Warning "The LCM daemon did not grant elevation."
+    }
+    Write-Warning "Running without administrator rights: BCD flags and most volumes are missing."
+}
+
 # --- SHARED MODULES INTEGRATION ----------------------------------------------
 $sharedModulesRoot = Join-Path $PSScriptRoot "..\..\LCM_Shared\Modules"
 if (-not (Test-Path -LiteralPath $sharedModulesRoot)) {
@@ -86,6 +119,66 @@ $bcdMod = Join-Path $sharedModulesRoot "BcdAtoms.psm1"
 
 if (Test-Path -LiteralPath $volumeMod) { Import-Module -Name $volumeMod -Force }
 if (Test-Path -LiteralPath $bcdMod) { Import-Module -Name $bcdMod -Force }
+
+# Logging through the shared module, only on request (CRP-485)
+$LogContext = $null
+if ($LogMode -or $TraceMode) {
+    Import-Module -Name (Join-Path $sharedModulesRoot "Logging.psm1") -Force
+    $logSettings = @{
+        ScriptName = "VolumeInventory.ps1"; ScriptVersion = "10.0.1"; EnableLogging = $true; EnableTrace = $TraceMode.IsPresent
+        NonInteractive = $true; RepositoryName = "VolumeInventory"; LogFilePrefix = "VolumeInventory"
+    }
+    $LogContext = Initialize-LogContext @logSettings
+    Write-LogHeader -Context $LogContext
+}
+
+trap {
+    if ($LogContext) {
+        Write-LogMessage -Context $LogContext -Level ERROR -Message $_.Exception.Message
+        Write-LogFinalStatus -Context $LogContext -Code 1
+    }
+    break
+}
+
+function Get-DriveLetterByDevice {
+    # fltmc names no letter for the volumes of a mounted image; Windows knows which device each letter stands for
+    [CmdletBinding()]
+    param()
+    if (-not ('LcmVolumeNames' -as [type])) {
+        Add-Type -TypeDefinition 'using System.Runtime.InteropServices; using System.Text; public static class LcmVolumeNames { [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, StringBuilder target, uint size); }'
+    }
+    $letters = @{}
+    foreach ($letter in [char[]](65..90)) {
+        $target = [System.Text.StringBuilder]::new(1024)
+        if ([LcmVolumeNames]::QueryDosDevice("${letter}:", $target, 1024)) { $letters[$target.ToString()] = "${letter}:" }
+    }
+    $letters
+}
+
+function Set-ImageVolumeRows {
+    # A volume of a mounted backup image (Macrium: \Device\MimVolumeNNN) has the serial number of its original, so it
+    # must not take the original's place on the disk. Returns the rows; image volumes that cannot be opened are left out.
+    [CmdletBinding()]
+    param(
+        [object[]]$Rows,
+        [hashtable]$LetterByDevice
+    )
+    foreach ($row in @($Rows)) {
+        if ($row.VolumeName -notmatch '^\\Device\\MimVolume\d+$') { $row; continue }
+        $letter = $LetterByDevice[$row.VolumeName]
+        # Neither a letter nor a serial number: the volume cannot be opened and is left out (operator 2026-12-30)
+        if (-not $letter -and -not $row.Serial) { continue }
+        $original = @($Rows | Where-Object {
+                $_.VolumeName -notmatch '\\MimVolume' -and $row.Serial -and $_.Serial -eq $row.Serial
+            })
+        $row.DosName = $letter
+        $row.Role = if (-not $original.Count) { "Image" }
+        elseif ($original[0].DosName) { "Image of $($original[0].DosName)" }
+        else { "Image of $($original[0].VolumeName -replace '^\\Device\\HarddiskVolume', 'Vol ')" }
+        foreach ($name in 'DiskNumber', 'PartitionNumber', 'StartOffset', 'PartitionType', 'GptType', 'MbrType') { $row.$name = $null }
+        $row
+    }
+}
 
 function Get-VolumeSerialHex {
     [CmdletBinding()]
@@ -147,14 +240,18 @@ function Get-BcdReferencedNtVolumes {
     $all = & $bcdEdit /enum all /v 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "bcdedit /enum all /v failed or requires administrator privileges. Continuing without BCD reference flags."
+        if ($LogContext) { Write-LogMessage -Context $LogContext -Level WARN -EmitToHost $false -Message "No BCD reference flags: bcdedit failed or lacks rights." }
         return @()
     }
 
+    # bcdedit names a volume by its device or, when it has one, by its drive letter (BUG-488)
+    $deviceByLetter = @{}
+    foreach ($entry in (Get-DriveLetterByDevice).GetEnumerator()) { $deviceByLetter[$entry.Value] = $entry.Key }
     $volumes = $all -split "`r?`n" |
-        Where-Object { $_ -match '^\s*(device|osdevice)\s+partition=\\Device\\HarddiskVolume\d+' } |
         ForEach-Object {
-            if ($_ -match 'partition=(\\Device\\HarddiskVolume\d+)') {
-                $matches[1]
+            if ($_ -match '^\s*(device|osdevice)\s+partition=(\\Device\\HarddiskVolume\d+|[A-Za-z]:)') {
+                $target = $matches[2]
+                if ($target.Length -eq 2) { $deviceByLetter[$target.ToUpperInvariant()] } else { $target }
             }
         } |
         Sort-Object -Unique
@@ -402,8 +499,11 @@ $result = @(foreach ($row in $fltmcRows) {
         DiskNumber      = $diskNumber
         PartitionNumber = $partitionNumber
         Role            = $role
+        Serial          = $fsInfo.SerialHex
     }
 })
+
+$result = @(Set-ImageVolumeRows -Rows $result -LetterByDevice (Get-DriveLetterByDevice))
 
 $existingDiskPartKeys = @{}
 foreach ($row in $result) {
@@ -466,7 +566,12 @@ $sortedResult = @(
         )
 )
 
+if ($LogContext) {
+    Write-TraceLog -Context $LogContext -Message ("Rows: {0}" -f $sortedResult.Count)
+}
+
 if ($PassThru) {
+    if ($LogContext) { Write-LogFinalStatus -Context $LogContext -Code 0; Close-LogContext -Context $LogContext }
     return @(
         $sortedResult |
             Select-Object -Property @(
@@ -487,7 +592,7 @@ if ($PassThru) {
     )
 }
 
-$sortedResult |
+$tableView = $sortedResult |
     Select-Object -Property @(
         @{ Name = 'BCD'; Expression = { $_.InBCD } },
         @{ Name = 'Drive'; Expression = { $_.DosName } },
@@ -513,3 +618,10 @@ $sortedResult |
         @{ Name = 'Part.#'; Expression = { if ($null -eq $_.PartitionNumber) { '-' } else { $_.PartitionNumber } } }
     ) |
     Format-Table -AutoSize
+
+$tableView
+if ($LogContext) {
+    Write-Log -Message ("`n" + ($tableView | Out-String -Width 220).TrimEnd()) -LogFile $LogContext.LogPath
+    Write-LogFinalStatus -Context $LogContext -Code 0
+    Close-LogContext -Context $LogContext
+}

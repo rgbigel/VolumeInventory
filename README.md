@@ -103,3 +103,11 @@ pwsh -NoProfile -Command "Invoke-Pester -Path .\\tests"
 - Synthetic unallocated rows are included with `Part.#` shown as `-`.
 - Final ordering follows physical disk sequence by start offset, so allocated partitions and synthetic unallocated ranges are interleaved as they appear on disk.
 - `Role` highlights recognizable categories (`Reco`, `EFI`, `LinuxFS`, `LinuxSwap`).
+
+## Logging (CRP-485, 2026-12-30 09:17:35)
+
+`src/VolumeInventory.ps1 -l` writes the run and the table below `C:\Temp\VolumeInventory` through `LCM_Shared/Modules/Logging.psm1`; `-t` adds the steps. Without these switches the output is unchanged and nothing is written.
+
+## Mounted backup images (2026-12-30 09:26:00)
+
+Volumes of a mounted Macrium image are listed with their drive letter, the role `Image of <drive>` and no disk or partition number; image volumes that cannot be opened are left out. Started without administrator rights, the script runs itself through the LCM daemon, so that `bcdedit` can run.

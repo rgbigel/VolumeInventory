@@ -56,3 +56,27 @@ Describe 'VolumeInventory script contracts' {
         ($firstRow.PSObject.Properties.Name -contains 'DiskNumber') | Should -Be $true
     }
 }
+
+Describe 'Set-ImageVolumeRows' {
+    BeforeAll {
+        $script = Join-Path $PSScriptRoot '..\src\VolumeInventory.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+        $function = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Set-ImageVolumeRows' }, $true)
+        . ([scriptblock]::Create($function.Extent.Text))
+        function New-Row($Device, $Letter, $Serial) {
+            [pscustomobject]@{ VolumeName = $Device; DosName = $Letter; Serial = $Serial; Role = ''; DiskNumber = 0; PartitionNumber = 6
+                StartOffset = 1; PartitionType = 'Basic'; GptType = 'x'; MbrType = $null }
+        }
+    }
+
+    It 'names an image after its original, gives it its letter and no disk position' {
+        $rows = @((New-Row '\Device\HarddiskVolume6' 'D:' 'aa'), (New-Row '\Device\MimVolume105' $null 'aa'), (New-Row '\Device\MimVolume102' $null $null))
+        $kept = @(Set-ImageVolumeRows -Rows $rows -LetterByDevice @{ '\Device\MimVolume105' = 'G:' })
+        $rows[1].DosName | Should -Be 'G:'
+        $rows[1].Role | Should -Be 'Image of D:'
+        $rows[1].DiskNumber | Should -BeNullOrEmpty
+        $kept.Count | Should -Be 2
+        $rows[0].DiskNumber | Should -Be 0
+    }
+}
+
