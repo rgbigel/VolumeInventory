@@ -58,16 +58,16 @@ Return objects for piping:
 pwsh -ExecutionPolicy Bypass -File .\src\VolumeInventory.ps1 -PassThru
 ```
 
-Install script into D:\OneDrive\cmd:
+Install (CRP-493): with LCM present nothing is copied; the trampoline `VolumeInventory.cmd` is checked and `LCM_Inventory\DoT` is added to the machine path if missing:
 
 ```pwsh
 pwsh -ExecutionPolicy Bypass -File .\scripts\Install-VolumeInventory.ps1
 ```
 
-Install script into a custom cmd folder:
+Standalone package for PCs without LCM, built below `<OneDrive>\DoT` (or `-TargetDir`); `-NoPath` leaves the path unchanged:
 
 ```pwsh
-pwsh -ExecutionPolicy Bypass -File .\scripts\Install-VolumeInventory.ps1 -TargetCmdDir D:\Custom\cmd
+pwsh -ExecutionPolicy Bypass -File .\scripts\Install-VolumeInventory.ps1 -Standalone
 ```
 
 ## Development
@@ -89,7 +89,7 @@ pwsh -NoProfile -Command "Invoke-Pester -Path .\\tests"
 - Shadow copy rows are excluded by default.
 - Mapping is serial-based; this enables metadata for unlettered partitions.
 - Non-volume pseudo devices (`Mailslot`, `Mup`, `NamedPipe`) are filtered out from fltmc output.
-- Installer aborts if additional source scripts or module dependency declarations are detected.
+- The standalone launcher asks for elevation through UAC; with LCM the trampoline and the daemon do (CRP-493).
 - BCD is displayed as `T` for referenced rows and blank otherwise.
 - Output includes `VolumeLabel` where available.
 - Linux partitions (GPT Linux data, MBR `0x83`) show `ext2`, `ext3`, `ext4`, `xfs` or `btrfs` and their label, read from the superblock with read access only; otherwise `Unknown`. Swap partitions show `LinuxSwap` (CRP-490).

@@ -5,7 +5,7 @@ Purpose: VolumeInventory recognizes Linux file systems (ext, btrfs, xfs), read o
 Path: VolumeInventory/docs/Proposals/490_CRP-VolumeInventory-recognizes-Linux-file-systems-ext/Specification CRP-490.md  
 Authors: rgbig, Claude  
 Version: 11.0  
-Status: Completed  
+Status: Pushed  
 Date: 2026-12-30 11:55:58
 
 ```yaml
@@ -15,9 +15,9 @@ Scope: VolumeInventory
 Baseline-Version: 11.0
 Author: rgbig, Claude
 Date: 2026-12-30 11:55:58
-Status: Completed
-Plan-State: completed
-Progress-State: completed
+Status: Pushed
+Plan-State: pushed
+Progress-State: pushed
 Priority: 4
 App-ID: None
 ```

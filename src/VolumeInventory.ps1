@@ -90,8 +90,9 @@ $isAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.Win
 if (-not $isAdministrator -and -not $PassThru) {
     $gitRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     if (-not (Test-Path -LiteralPath (Join-Path $gitRoot "LCM_Inventory\DoT\do.exe"))) { $gitRoot = "$env:Git_Root" }
-    $gateway = Join-Path $gitRoot "LCM_Inventory\DoT\do.exe"
-    if (Test-Path -LiteralPath $gateway) {
+    # A standalone package has neither the daemon nor Git_Root (CRP-493)
+    $gateway = if ($gitRoot) { Join-Path $gitRoot "LCM_Inventory\DoT\do.exe" } else { "" }
+    if ($gateway -and (Test-Path -LiteralPath $gateway)) {
         Import-Module -Name (Join-Path $gitRoot "LCM_Shared\Modules\Elevation.psm1") -Force
         if ($PSBoundParameters.ContainsKey("ExportCsvPath")) {
             $PSBoundParameters["ExportCsvPath"] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ExportCsvPath)

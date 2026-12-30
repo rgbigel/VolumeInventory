@@ -10,7 +10,7 @@ Changelog:
 
 ---
 title: VolumeInventory Documentation Overview
-updated: 2026-08-16 00:00:00
+updated: 2026-12-30 12:08:34
 created: 2026-08-16 00:00:00
 ---
 
@@ -19,13 +19,13 @@ created: 2026-08-16 00:00:00
 
 * **Primary Language**: `PowerShell`
 * **Module Root**: `src`
-* **Description**: Solution component: VolumeInventory
+* **Description**: Volume and partition inventory; usage and behaviour are documented in `../README.md`.
 
 ## 2. Structure & Directory Map
 * `docs/`: Technical specifications, architecture, and standards.
 * `tools/`: Local readiness test suite and quality gates.
-* `LCM_Inventory/`: Lifecycle model configuration and override manifests.
-* `.agents/rules/core/`: Immutable shared rules linked from `LCM_AI`.
+* `src/`, `scripts/`, `tests/`: Script and module, installer, Pester tests.
+* `.agents/`: Link to the shared rules of `LCM_AI`.
 
 ## 3. Verification & Quality Gates
 Run the local readiness runner before submitting changes:

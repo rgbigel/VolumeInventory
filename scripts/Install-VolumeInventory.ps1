@@ -1,72 +1,63 @@
 [CmdletBinding()]
 param(
-    [string]$TargetCmdDir = "D:\OneDrive\cmd",
+    [switch]$Standalone,
+    [string]$TargetDir = "",
+    [switch]$NoPath,
+    [switch]$NoElevation,
     [Alias("h","?")]
     [switch]$HelpMode
 )
 
 # File:       Install-VolumeInventory.ps1
-# Version:    10.0.0
+# Version:    10.0.1
 # Author:     Rolf
 # Created:    2026-05-27 00:00:00
-# Updated:    2026-08-13 00:00:00
+# Updated:    2026-12-30 12:28:32
 # Purpose:
-#   Installs VolumeInventory.ps1 into a target cmd directory.
-#
-#   Safety rule requested for project bootstrap:
-#   - Assume exactly one distributable source script (VolumeInventory.ps1).
-#   - Abort if additional source scripts are present or if module dependencies
-#     are declared in the main script.
+#   Installs the VolumeInventory command through LCM_Shared/Modules/Install.psm1.
+# Rationale (CRP-493):
+#   With LCM the trampoline LCM_Inventory\DoT\VolumeInventory.cmd is the installed command; only the machine path is
+#   checked. Without LCM a standalone package with the needed modules is built below <OneDrive>\DoT.
 # Parameters:
-#   -TargetCmdDir <path>   Optional. Destination directory.
-#                          Default: D:\OneDrive\cmd
-# Outputs:
-#   Copies src\VolumeInventory.ps1 to <TargetCmdDir>\VolumeInventory.ps1.
-# Changelog:
-#   2.5.0 - Marked method-clean release pending test and aligned script header
-#           placement with Workspace_GC PowerShell lifecycle methodology.
-#   2.0.0 - Renamed installer and source target to VolumeInventory naming.
+#   -Standalone        Build the standalone package although LCM is present.
+#   -TargetDir <path>  Folder of the standalone package. Default: <OneDrive>\DoT
+#   -NoPath            Change no path variable.
+#   -NoElevation       Never ask for elevation.
 
 if ($HelpMode) {
     Get-Help $PSCommandPath -Full
     exit 0
 }
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$srcDir = Join-Path $repoRoot "src"
+$sourceRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+Import-Module -Name (Join-Path $sourceRoot "LCM_Shared\Modules\Install.psm1") -Force
 
-if (-not (Test-Path -LiteralPath $srcDir)) {
-    throw "Source directory not found: $srcDir"
+$settings = @{
+    ToolName = "VolumeInventory"; SourceRoot = $sourceRoot; Entry = "VolumeInventory\src\VolumeInventory.ps1"
+    Include  = "VolumeInventory\src", "LCM_Shared\Modules\*.psm1"
+    Elevated = $true; Standalone = $Standalone; TargetRoot = $TargetDir
 }
+$result = Install-LcmTool @settings
+Write-Host ("{0}: {1}" -f $result.Mode, $result.Command) -ForegroundColor Green
 
-$srcScripts = Get-ChildItem -LiteralPath $srcDir -File -Filter "*.ps1"
-
-if ($srcScripts.Count -ne 1) {
-    throw "Install aborted: expected exactly one source .ps1 in '$srcDir', found $($srcScripts.Count)."
+if ($result.Sandbox) {
+    Write-Host "LCM sandbox: no path variable is changed."
 }
-
-$mainScript = $srcScripts | Where-Object { $_.Name -ieq "VolumeInventory.ps1" } | Select-Object -First 1
-if (-not $mainScript) {
-    throw "Install aborted: expected source script 'VolumeInventory.ps1' in '$srcDir'."
+elseif ($result.InPath) {
+    Write-Host ("Already in the {0} path: {1}" -f $result.PathScope, $result.PathFolder)
 }
-
-$scriptText = Get-Content -LiteralPath $mainScript.FullName -Raw
-$hasModuleDependency =
-    ($scriptText -match '(?im)^\s*Import-Module\b') -or
-    ($scriptText -match '(?im)^\s*#requires\s+-Modules\b') -or
-    ($scriptText -match '(?im)^\s*using\s+module\b')
-
-if ($hasModuleDependency) {
-    throw "Install aborted: module dependency declaration detected in '$($mainScript.Name)'."
+elseif ($NoPath) {
+    Write-Host ("Not in the {0} path, left as it is (-NoPath): {1}" -f $result.PathScope, $result.PathFolder)
 }
-
-if (-not (Test-Path -LiteralPath $TargetCmdDir)) {
-    New-Item -ItemType Directory -Path $TargetCmdDir -Force | Out-Null
+else {
+    if ($result.PathScope -eq "Machine") {
+        Import-Module -Name (Join-Path $sourceRoot "LCM_Shared\Modules\Elevation.psm1") -Force
+        $elevation = Invoke-LcmElevatedInstaller -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters -NoElevation:$NoElevation
+        if (-not $elevation.Continue) { exit $elevation.ExitCode }
+    }
+    $null = Add-LcmPathEntry -Folder $result.PathFolder -Scope $result.PathScope
+    Write-Host ("Added to the {0} path (new consoles): {1}" -f $result.PathScope, $result.PathFolder)
 }
-
-$destination = Join-Path $TargetCmdDir $mainScript.Name
-Copy-Item -LiteralPath $mainScript.FullName -Destination $destination -Force
-
-Write-Host "Installed: $destination" -ForegroundColor Green
