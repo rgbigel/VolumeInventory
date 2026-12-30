@@ -13,10 +13,11 @@ param(
 )
 
 # File:       VolumeInventory.ps1
-# Version:    10.0.2
+# Version:    10.0.3
 # Author:     Rolf
 # Created:    2026-05-27 00:00:00
-# Updated:    2026-12-30 11:58:29
+# Updated:    2026-12-30 18:24:14
+# Implementation Choices (BUG-503): a volume is matched to its partition by NT device name, never by serial number.
 # Implementation Choices (CRP-490): Linux partitions are read (superblock only, read access) by LinuxFsAtoms.psm1.
 # Purpose:
 #   Builds a unified volume inventory by combining:
@@ -25,7 +26,7 @@ param(
 #   - bcdedit /enum all /v (flag whether the volume is referenced by BCD)
 #
 #   This works for lettered and unlettered volumes, including recovery volumes,
-#   by joining through volume serial numbers.
+#   by joining through the NT device name of each partition volume path.
 # Parameters:
 #   -IncludeShadowCopy     Optional switch. If omitted, shadow copy rows are excluded.
 #   -OnlyBcdReferenced     Optional switch. If set, only rows referenced by BCD are shown.
@@ -128,7 +129,7 @@ $LogContext = $null
 if ($LogMode -or $TraceMode) {
     Import-Module -Name (Join-Path $sharedModulesRoot "Logging.psm1") -Force
     $logSettings = @{
-        ScriptName = "VolumeInventory.ps1"; ScriptVersion = "10.0.2"; EnableLogging = $true; EnableTrace = $TraceMode.IsPresent
+        ScriptName = "VolumeInventory.ps1"; ScriptVersion = "10.0.3"; EnableLogging = $true; EnableTrace = $TraceMode.IsPresent
         NonInteractive = $true; RepositoryName = "VolumeInventory"; LogFilePrefix = "VolumeInventory"
     }
     $LogContext = Initialize-LogContext @logSettings
@@ -143,17 +144,26 @@ trap {
     break
 }
 
+function Get-NtDeviceName {
+    # The NT device behind a DOS device name such as C: or Volume{guid}; empty when Windows knows none
+    [CmdletBinding()]
+    param([string]$DosDeviceName)
+    if (-not ('LcmVolumeNames' -as [type])) {
+        Add-Type -TypeDefinition 'using System.Runtime.InteropServices; using System.Text; public static class LcmVolumeNames { [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, StringBuilder target, uint size); }'
+    }
+    $target = [System.Text.StringBuilder]::new(1024)
+    if ([LcmVolumeNames]::QueryDosDevice($DosDeviceName, $target, 1024)) { return $target.ToString() }
+    return $null
+}
+
 function Get-DriveLetterByDevice {
     # fltmc names no letter for the volumes of a mounted image; Windows knows which device each letter stands for
     [CmdletBinding()]
     param()
-    if (-not ('LcmVolumeNames' -as [type])) {
-        Add-Type -TypeDefinition 'using System.Runtime.InteropServices; using System.Text; public static class LcmVolumeNames { [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, StringBuilder target, uint size); }'
-    }
     $letters = @{}
     foreach ($letter in [char[]](65..90)) {
-        $target = [System.Text.StringBuilder]::new(1024)
-        if ([LcmVolumeNames]::QueryDosDevice("${letter}:", $target, 1024)) { $letters[$target.ToString()] = "${letter}:" }
+        $target = Get-NtDeviceName -DosDeviceName "${letter}:"
+        if ($target) { $letters[$target] = "${letter}:" }
     }
     $letters
 }
@@ -181,22 +191,6 @@ function Set-ImageVolumeRows {
         foreach ($name in 'DiskNumber', 'PartitionNumber', 'StartOffset', 'PartitionType', 'GptType', 'MbrType') { $row.$name = $null }
         $row
     }
-}
-
-function Get-VolumeSerialHex {
-    [CmdletBinding()]
-    param([string]$Path)
-
-    try {
-        $text = fsutil fsinfo volumeinfo $Path 2>$null | Out-String
-        if ($text -match '(?im)^\s*Volume Serial Number\s*:\s*0x([0-9a-f]+)\s*$') {
-            return $matches[1].ToLower()
-        }
-    }
-    catch {
-    }
-
-    return $null
 }
 
 function Get-VolumeFsInfo {
@@ -262,7 +256,8 @@ function Get-BcdReferencedNtVolumes {
     return @($volumes)
 }
 
-function Get-PartitionMetaBySerial {
+function Get-PartitionMetaByDevice {
+    # Keyed by NT device name: serial numbers are not unique (a restored or cloned volume keeps its serial, BUG-503)
     [CmdletBinding()]
     param()
 
@@ -273,19 +268,17 @@ function Get-PartitionMetaBySerial {
         $accessPaths = @($partition.AccessPaths | Where-Object { $_ -match '^\\\\\?\\Volume\{[^}]+\}\\$' })
 
         foreach ($accessPath in $accessPaths) {
-            $serial = Get-VolumeSerialHex -Path $accessPath
-            if (-not $serial) { continue }
+            $device = Get-NtDeviceName -DosDeviceName $accessPath.Substring(4).TrimEnd('\')
+            if (-not $device) { continue }
 
-            if (-not $map.ContainsKey($serial)) {
-                $map[$serial] = [PSCustomObject]@{
-                    PartitionType   = $partition.Type
-                    GptType         = $partition.GptType
-                    MbrType         = $partition.MbrType
-                    DiskNumber      = $partition.DiskNumber
-                    PartitionNumber = $partition.PartitionNumber
-                    StartOffset     = [int64]$partition.Offset
-                    SizeBytes       = $partition.Size
-                }
+            $map[$device] = [PSCustomObject]@{
+                PartitionType   = $partition.Type
+                GptType         = $partition.GptType
+                MbrType         = $partition.MbrType
+                DiskNumber      = $partition.DiskNumber
+                PartitionNumber = $partition.PartitionNumber
+                StartOffset     = [int64]$partition.Offset
+                SizeBytes       = $partition.Size
             }
         }
     }
@@ -415,7 +408,7 @@ $linuxSwapGptType = '{0657fd6d-a4ab-43c4-84e5-0933c84b4f4f}'
 $efiSystemGptType = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 $recoveryGptType = '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}'
 $bcdVolumes = Get-BcdReferencedNtVolumes
-$partitionMetaBySerial = Get-PartitionMetaBySerial
+$partitionMetaByDevice = Get-PartitionMetaByDevice
 $fltmcRows = Get-FltmcVolumeRows
 
 if (-not $IncludeShadowCopy) {
@@ -438,12 +431,11 @@ $result = @(foreach ($row in $fltmcRows) {
 
     $globalRootPath = "\\?\GLOBALROOT$($row.VolumeName)"
     $fsInfo = Get-VolumeFsInfo -Path $globalRootPath
-    $serial = $fsInfo.SerialHex
     $volumeLabel = $fsInfo.VolumeLabel
 
     $meta = $null
-    if ($serial -and $partitionMetaBySerial.ContainsKey($serial)) {
-        $meta = $partitionMetaBySerial[$serial]
+    if ($partitionMetaByDevice.ContainsKey($row.VolumeName)) {
+        $meta = $partitionMetaByDevice[$row.VolumeName]
     }
 
     $partitionType = if ($meta) { $meta.PartitionType } else { $null }

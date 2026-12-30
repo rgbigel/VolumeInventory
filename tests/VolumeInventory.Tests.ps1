@@ -2,10 +2,10 @@
 param()
 
 # File:       VolumeInventory.Tests.ps1
-# Version:    10.0.0
+# Version:    10.0.1
 # Author:     Rolf
 # Created:    2026-05-27 00:00:00
-# Updated:    2026-08-16 00:00:00
+# Updated:    2026-12-30 18:24:14
 # Purpose:
 #   Validates VolumeInventory parser, parameter, and execution contracts.
 # Changelog:
@@ -80,3 +80,25 @@ Describe 'Set-ImageVolumeRows' {
     }
 }
 
+Describe 'Get-PartitionMetaByDevice' {
+    BeforeAll {
+        $script = Join-Path $PSScriptRoot '..\src\VolumeInventory.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+        $function = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-PartitionMetaByDevice' }, $true)
+        . ([scriptblock]::Create($function.Extent.Text))
+        function Get-NtDeviceName($DosDeviceName) { if ($DosDeviceName -eq 'Volume{a}') { '\Device\HarddiskVolume1' } else { '\Device\HarddiskVolume2' } }
+        function Get-Partition {
+            foreach ($entry in @(@(1, 2, 'a'), @(5, 1, 'b'))) {
+                [pscustomobject]@{ DiskNumber = $entry[0]; PartitionNumber = $entry[1]; AccessPaths = @("\\?\Volume{$($entry[2])}\")
+                    Type = 'Basic'; GptType = 'x'; MbrType = $null; Offset = 1; Size = 1 }
+            }
+        }
+    }
+
+    It 'keeps each volume on its own partition without using serial numbers' {
+        $map = Get-PartitionMetaByDevice
+        $map['\Device\HarddiskVolume1'].DiskNumber | Should -Be 1
+        $map['\Device\HarddiskVolume2'].DiskNumber | Should -Be 5
+        $map['\Device\HarddiskVolume2'].PartitionNumber | Should -Be 1
+    }
+}

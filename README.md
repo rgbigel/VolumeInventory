@@ -1,6 +1,6 @@
 # VolumeInventory
 
-Version: 10.0.1
+Version: 10.0.2
 
 Windows volume inventory utility written in PowerShell, with documented commands run through `pwsh`, by combining:
 
@@ -87,7 +87,7 @@ pwsh -NoProfile -Command "Invoke-Pester -Path .\\tests"
 ## Notes
 
 - Shadow copy rows are excluded by default.
-- Mapping is serial-based; this enables metadata for unlettered partitions.
+- Volumes are matched to partitions by NT device name, lettered or not; equal volume serial numbers do not mix them up (BUG-503).
 - Non-volume pseudo devices (`Mailslot`, `Mup`, `NamedPipe`) are filtered out from fltmc output.
 - The standalone launcher asks for elevation through UAC; with LCM the trampoline and the daemon do (CRP-493).
 - BCD is displayed as `T` for referenced rows and blank otherwise.
